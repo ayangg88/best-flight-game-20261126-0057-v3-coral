@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coral Lagoon Air Taxi — a tropical floatplane game</title>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a2e44; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* --- Glass HUD ------------------------------------------------------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; color: #eaf7ff; }
+  .hud-panel {
+    position: absolute; display: flex; gap: 14px;
+    background: rgba(8, 26, 40, 0.55); border: 1px solid rgba(160, 220, 255, 0.35);
+    border-radius: 14px; padding: 10px 14px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 4px 24px rgba(0, 20, 40, 0.35);
+  }
+  .hud-panel.tl { top: 14px; left: 14px; }
+  .hud-panel.tr { top: 14px; right: 14px; }
+  .hud-panel.bl { bottom: 14px; left: 14px; }
+  .hud-panel.br { bottom: 14px; right: 14px; flex-direction: column; gap: 6px; min-width: 210px; }
+  .hud-stat { display: flex; flex-direction: column; min-width: 64px; }
+  .hud-label { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #9fd8f0; }
+  .hud-value { font-size: 24px; font-weight: 700; line-height: 1.15; text-shadow: 0 1px 6px rgba(0, 40, 70, 0.6); font-variant-numeric: tabular-nums; }
+  .hud-value.small { font-size: 17px; }
+  .hud-bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.18); overflow: hidden; }
+  .hud-bar > div { height: 100%; border-radius: 4px; background: linear-gradient(90deg, #37c8e8, #7dffb0); transition: width 0.2s; }
+  .hud-bar > div.low { background: linear-gradient(90deg, #ff5a3c, #ffb020); }
+  #hud-thrBar { background: linear-gradient(90deg, #ffb020, #ff5a3c); }
+  #hud-targetBar { background: linear-gradient(90deg, #ffd166, #ffb020); }
+  #hud-msg {
+    position: absolute; top: 84px; left: 50%; transform: translateX(-50%);
+    background: rgba(8, 26, 40, 0.72); border: 1px solid rgba(160, 220, 255, 0.4);
+    border-radius: 999px; padding: 9px 20px; font-size: 16px; font-weight: 600;
+    opacity: 0; transition: opacity 0.3s; white-space: nowrap; max-width: 92vw;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  #hud-msg.show { opacity: 1; }
+  #hud-warn, #hud-stall {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    font-weight: 800; font-size: 18px; padding: 8px 18px; border-radius: 10px;
+    display: none; letter-spacing: 0.02em;
+  }
+  #hud-warn { top: 128px; background: rgba(255, 90, 60, 0.85); color: #fff; }
+  #hud-stall { top: 170px; background: rgba(255, 176, 32, 0.92); color: #3a2400; }
+  #hud-warn.show, #hud-stall.show { display: block; }
+  #hud.shot #hud-msg, #hud.shot #hud-warn, #hud.shot #hud-stall { display: none; }
+
+  /* --- Cockpit instrument panel ---------------------------------------- */
+  #instrument-panel {
+    position: fixed; bottom: 0; left: 0; z-index: 6; display: none;
+    pointer-events: none;
+  }
+  body.cockpit #instrument-panel { display: block; }
+  /* In cockpit view the dials own the bottom strip: lift the HUD panels up. */
+  body.cockpit .hud-panel.bl { bottom: 150px; }
+  body.cockpit .hud-panel.br { bottom: 150px; }
+  #dials { display: block; filter: drop-shadow(0 -4px 18px rgba(0, 20, 40, 0.5)); }
+  /* Glareshield strip above the dials so the cockpit reads as a cockpit. */
+  #glareshield {
+    position: fixed; bottom: 132px; left: 0; right: 0; height: 26px; z-index: 6;
+    background: linear-gradient(180deg, rgba(10,18,28,0) 0%, rgba(10,18,28,0.85) 100%);
+    display: none; pointer-events: none;
+  }
+  body.cockpit #glareshield { display: block; }
+
+  /* --- Overlays ---------------------------------------------------------- */
+  .overlay {
+    position: fixed; inset: 0; z-index: 10; display: none;
+    align-items: center; justify-content: center;
+    background: linear-gradient(180deg, rgba(4, 30, 52, 0.55), rgba(4, 30, 52, 0.82));
+    backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  }
+  .overlay.show { display: flex; }
+  .card {
+    background: rgba(10, 34, 54, 0.88); border: 1px solid rgba(160, 220, 255, 0.4);
+    border-radius: 20px; padding: 30px 36px; max-width: 620px; width: calc(100vw - 48px);
+    color: #eaf7ff; box-shadow: 0 12px 48px rgba(0, 10, 30, 0.6); text-align: center;
+  }
+  .card h1 { margin: 0 0 4px; font-size: 40px; line-height: 1.05; letter-spacing: -0.01em; }
+  .card h1 .coral { color: #ff7a5c; }
+  .card h2 { margin: 0 0 10px; font-size: 30px; }
+  .card p { margin: 10px 0; font-size: 16px; line-height: 1.5; color: #cfeaf8; }
+  .card .sub { font-size: 14px; color: #9fd8f0; }
+  .mission-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 18px 0 6px; }
+  .mission-btn {
+    pointer-events: auto; cursor: pointer; border: 1px solid rgba(160, 220, 255, 0.45);
+    background: rgba(20, 70, 100, 0.6); color: #eaf7ff; border-radius: 12px;
+    padding: 12px 14px; width: 172px; text-align: left; font-family: inherit;
+  }
+  .mission-btn:hover { background: rgba(30, 100, 140, 0.75); }
+  .mission-btn.active { border-color: #ffb020; box-shadow: 0 0 0 2px rgba(255, 176, 32, 0.5); }
+  .mission-btn b { display: block; font-size: 15px; margin-bottom: 4px; }
+  .mission-btn span { font-size: 12px; color: #bfe6f8; line-height: 1.35; display: block; }
+  .big-btn {
+    pointer-events: auto; cursor: pointer; margin-top: 18px;
+    background: linear-gradient(180deg, #ff8a5c, #ff5a3c); color: #fff;
+    border: none; border-radius: 999px; padding: 14px 38px;
+    font-size: 18px; font-weight: 800; font-family: inherit;
+    box-shadow: 0 6px 24px rgba(255, 90, 60, 0.45);
+  }
+  .big-btn:hover { filter: brightness(1.08); }
+  .ghost-btn {
+    pointer-events: auto; cursor: pointer; margin-top: 12px; margin-left: 8px;
+    background: transparent; color: #cfeaf8; border: 1px solid rgba(160, 220, 255, 0.5);
+    border-radius: 999px; padding: 10px 22px; font-size: 14px; font-weight: 600; font-family: inherit;
+  }
+  .keys { font-size: 13px; color: #9fd8f0; line-height: 1.8; margin-top: 16px; }
+  .keys b { color: #fff; background: rgba(255,255,255,0.14); border-radius: 5px; padding: 1px 7px; font-weight: 700; }
+  #how-panel { display: none; text-align: left; margin-top: 14px; font-size: 14px; line-height: 1.6; color: #cfeaf8; }
+  #how-panel.show { display: block; }
+  #how-panel li { margin-bottom: 5px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+</head>
+<body>
+<canvas id="game" aria-label="Coral Lagoon Air Taxi: fly a floatplane over a tropical lagoon, visit island docks, photograph reefs and race the rings"></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+
+<!-- Glass HUD -->
+<div id="hud">
+  <div class="hud-panel tl">
+    <div class="hud-stat"><span class="hud-label">Altitude</span><span class="hud-value" id="hud-alt">0 m</span></div>
+    <div class="hud-stat"><span class="hud-label">Airspeed</span><span class="hud-value" id="hud-spd">0 kt</span></div>
+    <div class="hud-stat"><span class="hud-label">Heading</span><span class="hud-value" id="hud-hdg">000° N</span></div>
+  </div>
+  <div class="hud-panel tr">
+    <div class="hud-stat"><span class="hud-label">Fuel</span><span class="hud-value small" id="hud-fuel">100%</span><div class="hud-bar"><div id="hud-fuelBar" style="width:100%"></div></div></div>
+    <div class="hud-stat"><span class="hud-label">Throttle</span><span class="hud-value small" id="hud-thr">0%</span><div class="hud-bar"><div id="hud-thrBar" style="width:0%"></div></div></div>
+  </div>
+  <div class="hud-panel bl">
+    <div class="hud-stat"><span class="hud-label">Target</span><span class="hud-value small" id="hud-target">0/4</span><div class="hud-bar"><div id="hud-targetBar" style="width:0%"></div></div></div>
+    <div class="hud-stat"><span class="hud-label">Time</span><span class="hud-value" id="hud-timer">0:00</span></div>
+    <div class="hud-stat"><span class="hud-label">Score</span><span class="hud-value" id="hud-score">0</span></div>
+  </div>
+  <div class="hud-panel br">
+    <span class="hud-label" id="mission-title">Island Hopper</span>
+    <span class="hud-value small" id="mission-goal">Visit all 4 docks</span>
+  </div>
+  <div id="hud-msg"></div>
+  <div id="hud-warn"></div>
+  <div id="hud-stall">⚠ STALL — NOSE DOWN, ADD THROTTLE</div>
+</div>
+
+<!-- Cockpit: glareshield + lit dials -->
+<div id="glareshield"></div>
+<div id="instrument-panel"><canvas id="dials" width="760" height="132"></canvas></div>
+
+<!-- Title -->
+<div class="overlay" id="title-overlay">
+  <div class="card">
+    <h1>🛩️ Coral Lagoon <span class="coral">Air Taxi</span></h1>
+    <p class="sub">A bright tropical floatplane over a turquoise lagoon — reef below, palms ahead, passengers waiting.</p>
+    <div class="mission-row">
+      <button class="mission-btn active" data-mission="hopper"><b>🏝️ Island Hopper</b><span>Land on the water at 4 island docks and deliver your passengers.</span></button>
+      <button class="mission-btn" data-mission="survey"><b>📸 Reef Survey</b><span>Fly photo rings over 6 coral reefs, low enough to see them.</span></button>
+      <button class="mission-btn" data-mission="sprint"><b>⏱️ Lagoon Sprint</b><span>Timed ring run — 8 rings, fastest time wins.</span></button>
+    </div>
+    <button class="big-btn" id="play-btn">▶ &nbsp;Take off</button>
+    <button class="ghost-btn" id="how-btn">How to fly</button>
+    <p class="sub" id="best-sprint">Best sprint: —</p>
+    <div id="how-panel">
+      <ul>
+        <li><b>W / S</b> — throttle up / down &nbsp;·&nbsp; <b>↑ / ↓</b> — pitch &nbsp;·&nbsp; <b>← / →</b> — bank</li>
+        <li><b>A / D</b> — rudder &nbsp;·&nbsp; <b>Space</b> — brake on the water</li>
+        <li><b>V</b> — chase / cockpit view &nbsp;·&nbsp; <b>P</b> — pause &nbsp;·&nbsp; <b>M</b> — mute &nbsp;·&nbsp; <b>R</b> — restart</li>
+        <li>Take off from the water above 24 m/s with the nose up. Below 17 m/s the wing stalls and you sink.</li>
+        <li>Land gently on the water — hard or banked touchdowns splash you out. Refuel at the Coral Cay dock.</li>
+        <li>Smooth flying earns a passenger-comfort bonus on every delivery.</li>
+      </ul>
+    </div>
+    <p class="keys"><b>W/S</b> throttle &nbsp; <b>↑↓</b> pitch &nbsp; <b>←→</b> bank &nbsp; <b>A/D</b> rudder &nbsp; <b>Space</b> brake &nbsp; <b>V</b> view &nbsp; <b>P</b> pause</p>
+  </div>
+</div>
+
+<!-- Pause -->
+<div class="overlay" id="pause-overlay">
+  <div class="card">
+    <h2>⏸ Paused</h2>
+    <p>The lagoon waits. Your passengers are enjoying the view.</p>
+    <button class="big-btn" id="resume-btn">▶ &nbsp;Keep flying</button>
+    <button class="ghost-btn" id="restart-btn">↻ Restart</button>
+    <button class="ghost-btn" id="pause-menu-btn">Main menu</button>
+  </div>
+</div>
+
+<!-- End -->
+<div class="overlay" id="end-overlay">
+  <div class="card">
+    <h2 id="end-title">Mission complete!</h2>
+    <p id="end-text"></p>
+    <p id="end-score"></p>
+    <button class="big-btn" id="again-btn">↻ &nbsp;Fly again</button>
+    <button class="ghost-btn" id="menu-btn">Main menu</button>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
